@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Kanso</string>
+    <string name="search_hint">Search apps...</string>
+    <string name="no_favorites_title">No Favorites Yet</string>
+    <string name="no_favorites_message">Long press apps to add them as favorites</string>
+    <string name="browse_apps">Browse Apps</string>
+    <string name="add_to_favorites">Add to favorites</string>
+    <string name="remove_from_favorites">Remove from favorites</string>
+    <string name="launch_app">Launch %1$s</string>
+    <string name="close_apps">Close apps</string>
+    <string name="open_apps">Open apps</string>
+    <string name="search">Search</string>
+    <string name="clear_search">Clear search</string>
+    <string name="favorite">Favorite</string>
+</resources>
