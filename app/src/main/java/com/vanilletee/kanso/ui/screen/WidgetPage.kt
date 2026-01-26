@@ -213,8 +213,8 @@ fun WidgetPage(
                 val cellHeight = cellWidth // Square cells
 
                 // Calculate total grid height needed
-                val maxRow = placedWidgets.maxOfOrNull { it.gridY + it.spanY } ?: 1
-                val totalHeight = cellHeight * maxRow + 100.dp // Extra space for FAB
+                val maxRow = placedWidgets.maxOfOrNull { it.gridY + it.spanY } ?: 0
+                val totalHeight = if (maxRow > 0) cellHeight * maxRow + 100.dp else 400.dp // Extra space for FAB
 
                 Column(
                     modifier = Modifier
@@ -278,7 +278,7 @@ fun WidgetPage(
                                 onMoveWidget = { newGridX, newGridY ->
                                     scope.launch {
                                         // Validate position is within bounds
-                                        val validX = newGridX.coerceIn(0, gridColumns - widget.spanX)
+                                        val validX = newGridX.coerceIn(0, (gridColumns - widget.spanX).coerceAtLeast(0))
                                         val validY = newGridY.coerceAtLeast(0)
 
                                         // Check for collisions with other widgets
@@ -290,10 +290,14 @@ fun WidgetPage(
                                             )
                                         }
 
+                                        // Update widget position if valid
                                         if (!wouldCollide) {
                                             widgetRepository.updateWidget(
                                                 widget.copy(gridX = validX, gridY = validY)
                                             )
+                                        } else {
+                                            // Snap back to original position if collision detected
+                                            widgetRepository.updateWidget(widget)
                                         }
                                     }
                                 }
@@ -427,7 +431,7 @@ fun WidgetPage(
                         widget.copy(spanX = newSpanX, spanY = newSpanY)
                     )
                 }
-                widgetToResize = null
+                // Don't close dialog on resize - let user click Done
             }
         )
     }
@@ -737,7 +741,7 @@ private fun WidgetResizeDialog(
     widget: PlacedWidget,
     gridColumns: Int,
     onDismiss: () -> Unit,
-    onResize: (spanX: Int, spanY: Int) -> Unit
+    onResize: (Int, Int) -> Unit
 ) {
     var spanX by remember { mutableFloatStateOf(widget.spanX.toFloat()) }
     var spanY by remember { mutableFloatStateOf(widget.spanY.toFloat()) }
@@ -768,7 +772,10 @@ private fun WidgetResizeDialog(
                     }
                     Slider(
                         value = spanX,
-                        onValueChange = { spanX = it },
+                        onValueChange = {
+                            spanX = it
+                            onResize(spanX.toInt(), spanY.toInt())
+                        },
                         valueRange = 1f..gridColumns.toFloat(),
                         steps = gridColumns - 2
                     )
@@ -792,7 +799,10 @@ private fun WidgetResizeDialog(
                     }
                     Slider(
                         value = spanY,
-                        onValueChange = { spanY = it },
+                        onValueChange = {
+                            spanY = it
+                            onResize(spanX.toInt(), spanY.toInt())
+                        },
                         valueRange = 1f..6f,
                         steps = 4
                     )
@@ -829,17 +839,11 @@ private fun WidgetResizeDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onResize(spanX.toInt(), spanY.toInt()) }
-            ) {
-                Text("Apply")
+            TextButton(onClick = onDismiss) {
+                Text("Done")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
+        dismissButton = null
     )
 }
 

@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
@@ -259,59 +261,75 @@ private fun HomeContent(
 ) {
     val context = LocalContext.current
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(48.dp))
-
-        // Clock area
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier
+                .fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (showTime) {
-                TimeDisplay(
-                    modifier = Modifier,
-                    onClick = { openClockApp(context) },
-                    isHorizontal = isAppDrawerOpen,
-                    fontWeight = clockFontWeight,
-                    fontWidth = clockFontWidth,
-                    fontSlant = clockFontSlant,
-                    fontGrad = clockFontGrad,
-                    fontRond = clockFontRond
+            Spacer(modifier = Modifier.height(48.dp))
+
+            // Clock area with fixed height to prevent layout shifts
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(400.dp),
+                contentAlignment = Alignment.Center,
+                propagateMinConstraints = false
+            ) {
+                if (showTime) {
+                    TimeDisplay(
+                        modifier = Modifier,
+                        onClick = { openClockApp(context) },
+                        isHorizontal = isAppDrawerOpen,
+                        fontWeight = clockFontWeight,
+                        fontWidth = clockFontWidth,
+                        fontSlant = clockFontSlant,
+                        fontGrad = clockFontGrad,
+                        fontRond = clockFontRond
+                    )
+                }
+            }
+
+            // Fixed space to maintain consistent app positioning
+            Spacer(modifier = Modifier.height(80.dp))
+
+            // Favorites grid using reusable HoneycombGrid component (DRY principle)
+            if (favoriteApps.isNotEmpty()) {
+                HoneycombGrid(
+                    apps = favoriteApps,
+                    iconSize = iconSize.dp,
+                    showLabels = showIconLabels,
+                    hapticEnabled = hapticEnabled,
+                    onAppClick = onAppClick,
+                    onAppLongClick = onAppLongClick,
+                    onToggleFavorite = onToggleFavorite,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
                 )
             }
+
+            // Small spacer to keep apps above media widget
+            Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // Flexible space pushes icons down toward music widget
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Favorites grid using reusable HoneycombGrid component (DRY principle)
-        if (favoriteApps.isNotEmpty()) {
-            HoneycombGrid(
-                apps = favoriteApps,
-                iconSize = iconSize.dp,
-                showLabels = showIconLabels,
-                hapticEnabled = hapticEnabled,
-                onAppClick = onAppClick,
-                onAppLongClick = onAppLongClick,
-                onToggleFavorite = onToggleFavorite,
+        // Music widget fixed at bottom
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            MusicWidget(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Music widget at bottom
-        MusicWidget(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 32.dp)
-        )
     }
 }
 
@@ -380,38 +398,48 @@ fun TimeDisplay(
         rond = fontRond
     )
 
-    // Wrap in Box to center the clickable content
+    // Apply clickable modifier to content for precise hitbox
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
         if (isHorizontal) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = if (onClick != null) {
+                    Modifier
+                        .clickable(onClick = onClick)
+                        .padding(top = 24.dp)
+                } else {
+                    Modifier.padding(top = 24.dp)
+                }
+            ) {
                 Text(
                     text = hourString,
-                    style = clockTextStyle.copy(letterSpacing = 4.sp),
+                    style = clockTextStyle.copy(letterSpacing = 4.sp, fontSize = 96.sp),
                     color = clockColor,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = ":",
-                    style = clockTextStyle.copy(letterSpacing = 0.sp),
+                    style = clockTextStyle.copy(letterSpacing = 0.sp, fontSize = 96.sp),
                     color = clockColor,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = minuteString,
-                    style = clockTextStyle.copy(letterSpacing = 4.sp),
+                    style = clockTextStyle.copy(letterSpacing = 4.sp, fontSize = 96.sp),
                     color = clockColor,
                     textAlign = TextAlign.Center
                 )
             }
         } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+            ) {
                 Text(
                     text = hourString,
                     style = clockTextStyle.copy(letterSpacing = 4.sp),

@@ -567,7 +567,7 @@ fun SettingsScreen(
             onSelectPack = { packageName ->
                 scope.launch {
                     settingsRepository.setIconPackPackage(packageName)
-                    viewModel?.loadApps() // Reload apps with new icons
+                    viewModel?.reloadAppsWithIconPack() // Reload apps with new icon pack
                 }
                 showIconPackPicker = false
             },

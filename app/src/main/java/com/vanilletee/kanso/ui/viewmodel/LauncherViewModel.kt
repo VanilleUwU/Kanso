@@ -192,6 +192,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
+     * Reload apps with icon pack refresh.
+     * Used when returning to launcher to reflect system changes:
+     * - New app installations
+     * - App uninstallations
+     * - Icon pack changes
+     */
+    fun reloadAppsWithIconPack() {
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                // Reload icon pack first
+                val iconPackPackage = settingsRepository.iconPackPackage.first()
+                if (iconPackPackage != null) {
+                    appsRepository.loadIconPack(iconPackPackage)
+                }
+                // Then reload apps
+                val apps = appsRepository.loadInstalledApps()
+                _allApps.value = apps
+            } catch (e: Exception) {
+                // Handle error silently - empty list is acceptable fallback
+                _allApps.value = emptyList()
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+
+    /**
      * Toggle favorite status for an app
      */
     fun toggleFavorite(packageName: String) {
@@ -206,8 +234,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      */
     fun launchApp(packageName: String) {
         appsRepository.launchApp(packageName)
-        // Close all apps drawer after launching
+        // Close all apps drawer after launching and clear search
         _showAllApps.value = false
+        clearSearch()
     }
 
     /**
