@@ -11,23 +11,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private val Context.widgetDataStore: DataStore<Preferences> by preferencesDataStore(name = "widget_data")
-
-/**
- * Data class representing a placed widget on the widget page
- */
-@Serializable
-data class PlacedWidget(
-    val appWidgetId: Int,
-    val gridX: Int,
-    val gridY: Int,
-    val spanX: Int,
-    val spanY: Int
-)
 
 /**
  * Repository for managing app widgets - hosting, placement, and persistence.
@@ -47,15 +34,14 @@ class WidgetRepository(private val context: Context) {
     /**
      * Flow of all placed widgets
      */
-    val placedWidgetsFlow: Flow<List<PlacedWidget>> = context.widgetDataStore.data
+    fun placedWidgets(columns: Int): Flow<List<PlacedWidget>> = context.widgetDataStore.data
         .map { preferences ->
-            val jsonString = preferences[PLACED_WIDGETS_KEY] ?: "[]"
-            try {
-                json.decodeFromString<List<PlacedWidget>>(jsonString)
-            } catch (e: Exception) {
-                emptyList()
-            }
+            try { readLayout(preferences, columns) }
+            catch (_: kotlinx.serialization.SerializationException) { emptyList() }
         }
+
+    private fun readLayout(preferences: Preferences, columns: Int): List<PlacedWidget> =
+        WidgetGrid.normalize(json.decodeFromString<List<PlacedWidget>>(preferences[PLACED_WIDGETS_KEY] ?: "[]"), columns)
 
     /**
      * Start listening for widget updates
@@ -102,16 +88,12 @@ class WidgetRepository(private val context: Context) {
     /**
      * Add a placed widget to storage
      */
-    suspend fun addWidget(widget: PlacedWidget) {
+    suspend fun addWidget(widget: PlacedWidget, columns: Int) {
         context.widgetDataStore.edit { preferences ->
-            val currentJson = preferences[PLACED_WIDGETS_KEY] ?: "[]"
-            val currentList = try {
-                json.decodeFromString<List<PlacedWidget>>(currentJson).toMutableList()
-            } catch (e: Exception) {
-                mutableListOf()
+            val current = readLayout(preferences, columns)
+            if (current.none { it.appWidgetId == widget.appWidgetId }) {
+                preferences[PLACED_WIDGETS_KEY] = json.encodeToString(current + WidgetGrid.fit(widget, current, columns))
             }
-            currentList.add(widget)
-            preferences[PLACED_WIDGETS_KEY] = json.encodeToString(currentList)
         }
     }
 
@@ -135,19 +117,14 @@ class WidgetRepository(private val context: Context) {
     /**
      * Update widget position/size
      */
-    suspend fun updateWidget(widget: PlacedWidget) {
+    suspend fun editWidget(id: Int, columns: Int, resize: Boolean, x: Int, y: Int) {
         context.widgetDataStore.edit { preferences ->
-            val currentJson = preferences[PLACED_WIDGETS_KEY] ?: "[]"
-            val currentList = try {
-                json.decodeFromString<List<PlacedWidget>>(currentJson).toMutableList()
-            } catch (e: Exception) {
-                mutableListOf()
-            }
-            val index = currentList.indexOfFirst { it.appWidgetId == widget.appWidgetId }
-            if (index >= 0) {
-                currentList[index] = widget
-            }
-            preferences[PLACED_WIDGETS_KEY] = json.encodeToString(currentList)
+            val current = readLayout(preferences, columns)
+            val item = current.firstOrNull { it.appWidgetId == id } ?: return@edit
+            val target = if (resize) item.copy(spanX = x, spanY = y) else item.copy(gridX = x, gridY = y)
+            val others = current.filterNot { it.appWidgetId == id }
+            val result = WidgetGrid.fit(target, others, columns, fallback = if (resize) null else item)
+            preferences[PLACED_WIDGETS_KEY] = json.encodeToString(current.map { if (it.appWidgetId == id) result else it })
         }
     }
 
@@ -170,51 +147,4 @@ class WidgetRepository(private val context: Context) {
         }
     }
 
-    /**
-     * Check if a grid position is occupied
-     */
-    fun isPositionOccupied(
-        placedWidgets: List<PlacedWidget>,
-        gridX: Int,
-        gridY: Int,
-        spanX: Int,
-        spanY: Int,
-        excludeWidgetId: Int? = null
-    ): Boolean {
-        for (widget in placedWidgets) {
-            if (excludeWidgetId != null && widget.appWidgetId == excludeWidgetId) continue
-
-            // Check if rectangles overlap
-            val widgetEndX = widget.gridX + widget.spanX
-            val widgetEndY = widget.gridY + widget.spanY
-            val newEndX = gridX + spanX
-            val newEndY = gridY + spanY
-
-            val overlapX = gridX < widgetEndX && newEndX > widget.gridX
-            val overlapY = gridY < widgetEndY && newEndY > widget.gridY
-
-            if (overlapX && overlapY) return true
-        }
-        return false
-    }
-
-    /**
-     * Find first available position for a widget of given size
-     */
-    fun findAvailablePosition(
-        placedWidgets: List<PlacedWidget>,
-        spanX: Int,
-        spanY: Int,
-        maxColumns: Int,
-        maxRows: Int = 20
-    ): Pair<Int, Int>? {
-        for (y in 0 until maxRows) {
-            for (x in 0 until maxColumns) {
-                if (x + spanX <= maxColumns && !isPositionOccupied(placedWidgets, x, y, spanX, spanY)) {
-                    return Pair(x, y)
-                }
-            }
-        }
-        return null
-    }
 }
