@@ -9,9 +9,8 @@
     <!-- Allows requesting Android’s confirmation dialog, not silent removal. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
-    <!-- Permissions for setting wallpaper -->
+    <!-- GetContent grants access to the chosen image; no library-wide read permission. -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
     <!-- Permissions for hosting app widgets -->
     <uses-permission android:name="android.permission.BIND_APPWIDGET" />
