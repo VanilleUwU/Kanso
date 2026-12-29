@@ -2,7 +2,7 @@ name: Kanso Android widget smoke
 on:
   push:
     branches: [maintenance/launcher-and-build]
-    paths: [.github/workflows/kanso-kvm-preflight.yml]
+    paths: [.github/workflows/kanso-kvm-preflight.yml, qa/android/widget-smoke.py]
 permissions: {}
 jobs:
   emulator-host:
