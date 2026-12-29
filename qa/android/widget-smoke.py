@@ -1,0 +1,179 @@
+"""Opt-in UI smoke on a fresh, disposable Android emulator with synthetic widgets only."""
+import json
+import os
+import re
+import subprocess as sp
+import sys
+import time
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+PKG = "com.vanilletee.kanso"
+PROVIDER = "AA Kanso QA widget"
+OUT = Path(os.environ.get("RUNNER_TEMP", ".")) / "kanso-ui-evidence"
+
+
+def add_test_provider():
+    # The provider lives in the instrumentation APK, not in the launcher APK.
+    root = Path("app/src/androidTest")
+    files = {
+        "AndroidManifest.xml": '''<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="AA Kanso QA">
+<receiver android:name="com.vanilletee.kanso.fixture.Widget" android:label="AA Kanso QA widget" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/qa_widget"/>
+</receiver></application></manifest>''',
+        "res/xml/qa_widget.xml": '''<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="116dp" android:minHeight="116dp" android:initialLayout="@layout/qa_widget" android:updatePeriodMillis="0" android:widgetCategory="home_screen" android:resizeMode="horizontal|vertical"/>''',
+        "res/layout/qa_widget.xml": '''<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#227755" android:textColor="#ffffff" android:text="QA tile"/>''',
+        "java/com/vanilletee/kanso/fixture/Widget.java": '''package com.vanilletee.kanso.fixture;
+public final class Widget extends android.appwidget.AppWidgetProvider {}''',
+    }
+    for name, value in files.items():
+        dest = root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("x") as f:
+            f.write(value)
+
+
+def adb(*args, raw=False):
+    data = sp.check_output(["adb", "-s", "emulator-5554", *map(str, args)], timeout=25)
+    return data if raw else data.decode("utf-8", errors="replace").strip()
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def nodes():
+    shell("uiautomator", "dump", "/sdcard/kanso-qa.xml")
+    data = adb("exec-out", "cat", "/sdcard/kanso-qa.xml", raw=True)
+    (OUT / "last.xml").write_bytes(data)
+    return list(ET.fromstring(data).iter("node"))
+
+
+def locate(items, label):
+    return [n for n in items if n.get("text") == label or n.get("content-desc") == label]
+
+
+def center(n):
+    x, y, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
+    return (x+x1)//2, (y+y1)//2
+
+
+def await_nodes(label, count=1):
+    for _ in range(5):
+        ns = locate(nodes(), label)
+        if len(ns) >= count:
+            return ns
+    raise AssertionError(f"UI element missing: {label}")
+
+
+def tap(label, index=0):
+    shell("input", "tap", *center(await_nodes(label, index+1)[index]))
+    time.sleep(.5)
+
+
+def capture(name):
+    (OUT / (name+".png")).write_bytes(adb("exec-out", "screencap", "-p", raw=True))
+    nodes()
+    (OUT / (name+".xml")).write_bytes((OUT/"last.xml").read_bytes())
+
+
+def layout():
+    raw = adb("exec-out", "run-as", PKG, "cat", "files/datastore/widget_data.preferences_pb", raw=True)
+    start = raw.index(b"[{")
+    widgets, _ = json.JSONDecoder().raw_decode(raw[start:].decode("utf-8", errors="ignore"))
+    return widgets
+
+
+def separate(a, b):
+    return (a["gridX"]+a["spanX"] <= b["gridX"] or b["gridX"]+b["spanX"] <= a["gridX"]
+            or a["gridY"]+a["spanY"] <= b["gridY"] or b["gridY"]+b["spanY"] <= a["gridY"])
+
+
+def run():
+    assert shell("getprop","ro.kernel.qemu") == "1" or shell("getprop","ro.boot.qemu") == "1"
+    assert os.environ.get("GITHUB_ACTIONS") == "true", "Use an isolated Actions emulator"
+    OUT.mkdir(exist_ok=True)
+    # This is a new emulator, never a personal HOME/profile.
+    shell("wm", "size", "720x1280")
+    shell("wm", "density", "240")
+    shell("appwidget", "grantbind", "--package", PKG)
+    assert "Success" in shell("cmd", "package", "set-home-activity", PKG+"/.MainActivity")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    ui = nodes()
+    if locate(ui, "Skip for Now"):
+        tap("Skip for Now")
+    ui = nodes()
+    assert any(n.get("package")==PKG for n in ui), "Kanso isn't visible as HOME"
+    capture("home")
+    print("PASS: actual Android HOME launched Kanso", flush=True)
+    shell("input", "swipe", 85, 595, 650, 595, 450)
+    for count in (1, 2):
+        tap("Add widget")
+        tap(PROVIDER)
+        ui = nodes()
+        for label in ("CREATE","Create","ALLOW","Allow"):
+            if locate(ui,label):
+                tap(label)
+                break
+        await_nodes("QA tile",count)
+    tap("Edit widgets")
+    before = layout()
+    assert len(before)==2 and separate(*before), before
+    grips = sorted((center(n) for n in await_nodes("Drag to move",2)))
+    assert len(grips)==2 and grips[0][1]==grips[1][1] and before[0]["gridX"] < before[1]["gridX"], (grips,before)
+    cell = (grips[1][0]-grips[0][0])/(before[1]["gridX"]-before[0]["gridX"])
+    capture("before")
+    x,y=grips[0]
+    # An offset that is not a full cell must snap to one logical row.
+    shell("input","swipe",x,y,x,round(y+1.23*cell),550)
+    time.sleep(1)
+    moved=layout()
+    assert moved[0]==dict(before[0],gridY=before[0]["gridY"]+1) and moved[1]==before[1], (before,moved)
+    next_grips = sorted(center(n) for n in await_nodes("Drag to move",2))
+    nx,ny=next_grips[0]
+    assert abs((ny-y)-cell) < 5 and abs(nx-x) < 4, (grips,next_grips,cell)
+    capture("snapped")
+    print("PASS: visible drag snapped to one cell", flush=True)
+    tx,ty=next_grips[1]
+    shell("input","swipe",nx,ny,tx,ty,550)
+    time.sleep(1)
+    assert layout()==moved, "occupied target must retain previous coordinates"
+    print("PASS: overlap rejected", flush=True)
+    # Change width to one column through the visible slider.
+    tap("Resize widget")
+    await_nodes("Resize Widget")
+    sliders=[n for n in nodes() if n.get("class")=="android.widget.SeekBar"]
+    assert len(sliders)==2
+    sx,sy,ex,ey=map(int,re.findall(r"\d+",sliders[0].get("bounds")))
+    shell("input","tap",sx+2,(sy+ey)//2)
+    tap("Done")
+    time.sleep(1)
+    resized=layout()
+    assert resized[0]["spanX"]==1 and resized[0]["spanX"]<moved[0]["spanX"] and separate(*resized), resized
+    capture("resized")
+    shell("am","force-stop",PKG)
+    shell("am","start","-W","-a","android.intent.action.MAIN","-c","android.intent.category.HOME")
+    time.sleep(2)
+    shell("input","swipe",85,595,650,595,450)
+    await_nodes("QA tile",2)
+    assert layout()==resized
+    capture("relaunched")
+    print("PASS: visible resize and persisted placement after HOME relaunch", flush=True)
+    print(json.dumps({"before":before,"moved":moved,"resized":resized}))
+
+
+if __name__=="__main__":
+    if sys.argv[1:] == ["--prepare-test-apk"]:
+        add_test_provider()
+    elif sys.argv[1:]==["--run"]:
+        try:
+            run()
+        except Exception:
+            if OUT.exists():
+                try: capture("failure")
+                except Exception: pass
+            raise
+    else:
+        sys.exit("Specify --prepare-test-apk or --run")
