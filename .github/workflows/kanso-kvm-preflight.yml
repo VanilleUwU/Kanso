@@ -1,0 +1,22 @@
+name: Kanso Android test host preflight
+on:
+  push:
+    branches: [maintenance/launcher-and-build]
+    paths: [.github/workflows/kanso-kvm-preflight.yml]
+permissions: {}
+jobs:
+  emulator-host:
+    if: github.repository == 'VanilleUwU/Kanso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check hardware acceleration on the disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          # Give only this ephemeral runner user access to the emulator device.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          df -h "$RUNNER_TEMP"
