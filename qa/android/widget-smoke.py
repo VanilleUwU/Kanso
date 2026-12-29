@@ -44,10 +44,24 @@ def shell(*args):
 
 
 def nodes():
-    shell("uiautomator", "dump", "/sdcard/kanso-qa.xml")
-    data = adb("exec-out", "cat", "/sdcard/kanso-qa.xml", raw=True)
-    (OUT / "last.xml").write_bytes(data)
-    return list(ET.fromstring(data).iter("node"))
+    # Android can report success before its first accessibility hierarchy is ready.
+    # Unique paths prevent a failed dump from being mistaken for a prior screen.
+    problem = None
+    for _ in range(3):
+        path = f"/sdcard/kanso-qa-{time.monotonic_ns()}.xml"
+        try:
+            shell("uiautomator", "dump", path)
+            data = adb("exec-out", "cat", path, raw=True)
+            tree = ET.fromstring(data)
+            items = list(tree.iter("node"))
+            if tree.tag != "hierarchy" or not items:
+                raise ValueError("No accessible window")
+            (OUT / "last.xml").write_bytes(data)
+            return items
+        except (ET.ParseError, ValueError, sp.SubprocessError) as error:
+            problem = error
+            time.sleep(.6)
+    raise RuntimeError("No valid Android UI hierarchy after three fresh dumps") from problem
 
 
 def locate(items, label):
@@ -105,7 +119,7 @@ def run():
     if locate(ui, "Skip for Now"):
         tap("Skip for Now")
     ui = nodes()
-    assert any(n.get("package")==PKG for n in ui), "Kanso isn't visible as HOME"
+    assert any(n.get("package")==PKG for n in ui) and not locate(ui, "Skip for Now"), "Kanso HOME is not visible after onboarding"
     capture("home")
     print("PASS: actual Android HOME launched Kanso", flush=True)
     shell("input", "swipe", 85, 595, 650, 595, 450)
