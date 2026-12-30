@@ -155,24 +155,55 @@ def run():
     time.sleep(1)
     assert layout()==moved, "occupied target must retain previous coordinates"
     print("PASS: overlap rejected", flush=True)
-    # Change width to one column through the visible slider.
-    tap("Resize widget")
+    # Target the leftmost widget, not whichever accessibility node is first.
+    def tile_widths():
+        rects = [list(map(int, re.findall(r"\d+", n.get("bounds"))))
+                 for n in await_nodes(PROVIDER, 2)]
+        return [r[2] - r[0] for r in sorted(rects)]
+
+    old_widths = tile_widths()
+    left_resize = min(center(n) for n in await_nodes("Resize widget", 2))
+    shell("input", "tap", *left_resize)
     await_nodes("Resize Widget")
-    sliders=[n for n in nodes() if n.get("class")=="android.widget.SeekBar"]
-    assert len(sliders)==2
-    sx,sy,ex,ey=map(int,re.findall(r"\d+",sliders[0].get("bounds")))
-    shell("input","tap",sx+2,(sy+ey)//2)
+    ui = nodes()
+    assert locate(ui, "2 columns"), "Fixture must start two columns wide"
+    sliders = sorted((n for n in ui if n.get("class") == "android.widget.SeekBar"),
+                     key=lambda n: center(n)[1])
+    assert len(sliders) == 2, "Width and height controls must both be exposed"
+    sx, sy, ex, ey = map(int, re.findall(r"\d+", sliders[0].get("bounds")))
+    y = (sy + ey) // 2
+    # Compare the previous boundary tap with a drag inside the visible track.
+    # Accessibility bounds can include padding; do not assume tapping their edge moved the thumb.
+    shell("input", "tap", sx + 2, y)
+    time.sleep(.5)
+    after_edge = nodes()
+    if not locate(after_edge, "1 columns"):
+        assert locate(after_edge, "2 columns"), "Unexpected width after edge tap"
+        print("OBSERVED: old edge tap left width at two columns", flush=True)
+        capture("resize-edge")
+        shell("input", "swipe", sx + (ex - sx) // 3, y,
+              sx + (ex - sx) // 12, y, 500)
+    await_nodes("1 columns")
+    capture("resize-selected")
     tap("Done")
-    time.sleep(1)
-    resized=layout()
-    assert resized[0]["spanX"]==1 and resized[0]["spanX"]<moved[0]["spanX"] and separate(*resized), resized
+    expected = [dict(moved[0], spanX=1), moved[1]]
+    for _ in range(10):
+        resized = layout()
+        if resized == expected:
+            break
+        time.sleep(.25)
+    assert resized == expected and separate(*resized), (expected, resized)
+    widths = tile_widths()
+    assert abs(old_widths[0] - widths[0] - cell) < 5 and widths[1] == old_widths[1], (old_widths, widths, cell)
     capture("resized")
-    shell("am","force-stop",PKG)
-    shell("am","start","-W","-a","android.intent.action.MAIN","-c","android.intent.category.HOME")
+    shell("am", "force-stop", PKG)
+    shell("am", "start", "-W", "-n", PKG + "/.MainActivity",
+          "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
     time.sleep(2)
-    shell("input","swipe",85,595,650,595,450)
-    await_nodes("QA tile",2)
-    assert layout()==resized
+    if not locate(nodes(), "QA tile"):
+        shell("input", "swipe", 85, 595, 650, 595, 450)
+    await_nodes("QA tile", 2)
+    assert layout() == resized and tile_widths() == widths
     capture("relaunched")
     print("PASS: visible resize and persisted placement after HOME relaunch", flush=True)
     print(json.dumps({"before":before,"moved":moved,"resized":resized}))
