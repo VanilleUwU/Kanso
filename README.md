@@ -15,31 +15,37 @@ Kanso is a minimal Android launcher built with Jetpack Compose and Material You 
 - **Settings** for grid columns, icon size, labels, and more
 - **Material You 3 Expressive** design language throughout
 
-## Requirements
-- Android 12+ (API 31+)
+## Build and test
 
-## Build
-```/dev/null/bash#L1-2
-./gradlew assembleDebug
+Use JDK 17 (including `javac`) and the Android SDK with platform **36**, Build Tools **35.0.0**, and Platform Tools. Set `ANDROID_HOME` to your own SDK directory, or let Android Studio create a local `local.properties`. Do not commit machine-specific paths.
+
+From the repository root:
+
+```sh
+./gradlew testDebugUnitTest assembleDebug
+```
+
+On Windows use `gradlew.bat`. The wrapper fetches the pinned Gradle distribution on first use. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+To install or run the instrumented tests, start an **Android 12 (API 31) or newer** emulator or connect a dedicated test device. Check `adb devices` first so only the intended test target is connected:
+
+```sh
 ./gradlew installDebug
+./gradlew connectedDebugAndroidTest
 ```
 
-## Project Structure
-```/dev/null/tree#L1-12
-app/src/main/java/com/vanilletee/minimallauncher/
-├── MainActivity.kt
-├── data/            # app data + repositories
-├── ui/              # composables, screens, theme
-├── viewmodel/       # state management
-└── utils/           # helpers (icons, permissions, wallpaper)
-```
+### Source layout
+
+- `app/src/main/AndroidManifest.xml`: launcher declarations and permissions.
+- `app/src/main/java/com/vanilletee/kanso/`: entry point, data and repositories in `data/`, screens, components, theme and view models in `ui/`, and helpers in `utils/`.
+- `app/src/test/`: host-side unit tests; `app/src/androidTest/`: device-side instrumentation.
+- `gradle/libs.versions.toml`: dependency versions; `gradle/wrapper/`: pinned build tooling.
 
 ## Permissions
-- `QUERY_ALL_PACKAGES` to list installed apps
-- Notification access for the music widget (optional)
 
-## Known Issues
-- Widget grid may occasionally show phantom collisions - try adjusting widget position slightly
+- `QUERY_ALL_PACKAGES` lets the launcher enumerate installed apps.
+- `REQUEST_DELETE_PACKAGES` allows requesting Android's uninstall dialog; it does not allow silent removal.
+- Notification access for the music widget is optional.
 
 ## License
 Apache-2.0

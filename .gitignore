@@ -25,3 +25,15 @@ replay_pid*
 
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
+
+# Android build output and local machine settings
+.gradle/
+**/build/
+/local.properties
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local Android signing and build artifacts
+*.jks
+*.keystore
+*.aab
+*.apk

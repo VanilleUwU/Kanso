@@ -75,12 +75,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vanilletee.kanso.data.WidgetGrid
 import com.vanilletee.kanso.data.PlacedWidget
 import com.vanilletee.kanso.data.WidgetRepository
 import kotlinx.coroutines.launch
@@ -115,8 +117,13 @@ fun WidgetPage(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
+    var innerWidthPx by remember { mutableIntStateOf(0) }
+    val gridPaddingPx = with(density) { 8.dp.roundToPx() } * 4
+    val cellPx = ((innerWidthPx - gridPaddingPx).coerceAtLeast(1)).toFloat() / gridColumns
+
     // Collect placed widgets
-    val placedWidgets by widgetRepository.placedWidgetsFlow.collectAsStateWithLifecycle(emptyList())
+    val layout = remember(widgetRepository, gridColumns) { widgetRepository.placedWidgets(gridColumns) }
+    val placedWidgets by layout.collectAsStateWithLifecycle(emptyList())
 
     // Edit mode state
     var isEditMode by remember { mutableStateOf(false) }
@@ -147,20 +154,17 @@ fun WidgetPage(
         if (result.resultCode == android.app.Activity.RESULT_OK && pendingWidgetId != -1 && pendingWidgetInfo != null) {
             // Widget binding succeeded, add to placed widgets
             scope.launch {
-                val minSpanX = calculateSpan(pendingWidgetInfo!!.minWidth, gridColumns)
-                val minSpanY = calculateSpan(pendingWidgetInfo!!.minHeight, gridColumns)
-                val position = findAvailablePosition(
-                    placedWidgets, minSpanX, minSpanY, gridColumns
-                )
+                val minSpanX = WidgetGrid.span(pendingWidgetInfo!!.minWidth, cellPx, gridColumns)
+                val minSpanY = WidgetGrid.span(pendingWidgetInfo!!.minHeight, cellPx, 6)
 
                 widgetRepository.addWidget(
                     PlacedWidget(
                         appWidgetId = pendingWidgetId,
-                        gridX = position.first,
-                        gridY = position.second,
+                        gridX = 0,
+                        gridY = 0,
                         spanX = minSpanX.coerceIn(1, gridColumns),
                         spanY = minSpanY.coerceAtLeast(1)
-                    )
+                    ), gridColumns
                 )
                 pendingWidgetId = -1
                 pendingWidgetInfo = null
@@ -179,6 +183,7 @@ fun WidgetPage(
         modifier = modifier
             .fillMaxSize()
             .systemBarsPadding()
+            .onSizeChanged { innerWidthPx = it.width }
     ) {
         if (placedWidgets.isEmpty()) {
             // Empty state
@@ -208,8 +213,7 @@ fun WidgetPage(
                     .fillMaxSize()
                     .padding(horizontal = 8.dp)
             ) {
-                val availableWidth = maxWidth - 16.dp
-                val cellWidth = availableWidth / gridColumns
+                val cellWidth = with(density) { cellPx.toDp() }
                 val cellHeight = cellWidth // Square cells
 
                 // Calculate total grid height needed
@@ -265,43 +269,24 @@ fun WidgetPage(
                     ) {
                         // Render each widget at its grid position
                         placedWidgets.forEach { widget ->
-                            WidgetGridItem(
-                                widget = widget,
-                                widgetRepository = widgetRepository,
-                                gridColumns = gridColumns,
-                                cellWidth = cellWidth,
-                                cellHeight = cellHeight,
-                                isEditMode = isEditMode,
-                                onEnterEditMode = { isEditMode = true },
-                                onDeleteRequest = { widgetToDelete = widget },
-                                onResizeRequest = { widgetToResize = widget },
-                                onMoveWidget = { newGridX, newGridY ->
-                                    scope.launch {
-                                        // Validate position is within bounds
-                                        val validX = newGridX.coerceIn(0, (gridColumns - widget.spanX).coerceAtLeast(0))
-                                        val validY = newGridY.coerceAtLeast(0)
-
-                                        // Check for collisions with other widgets
-                                        val wouldCollide = placedWidgets.any { other ->
-                                            other.appWidgetId != widget.appWidgetId &&
-                                            rectanglesOverlap(
-                                                validX, validY, widget.spanX, widget.spanY,
-                                                other.gridX, other.gridY, other.spanX, other.spanY
-                                            )
-                                        }
-
-                                        // Update widget position if valid
-                                        if (!wouldCollide) {
-                                            widgetRepository.updateWidget(
-                                                widget.copy(gridX = validX, gridY = validY)
-                                            )
-                                        } else {
-                                            // Snap back to original position if collision detected
-                                            widgetRepository.updateWidget(widget)
+                            androidx.compose.runtime.key(widget.appWidgetId) {
+                                WidgetGridItem(
+                                    widget = widget,
+                                    widgetRepository = widgetRepository,
+                                    gridColumns = gridColumns,
+                                    cellWidth = cellWidth,
+                                    cellHeight = cellHeight,
+                                    isEditMode = isEditMode,
+                                    onEnterEditMode = { isEditMode = true },
+                                    onDeleteRequest = { widgetToDelete = widget },
+                                    onResizeRequest = { widgetToResize = widget },
+                                    onMoveWidget = { newGridX, newGridY ->
+                                        scope.launch {
+                                            widgetRepository.editWidget(widget.appWidgetId, gridColumns, false, newGridX, newGridY)
                                         }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -350,6 +335,7 @@ fun WidgetPage(
         WidgetPickerSheet(
             widgetRepository = widgetRepository,
             gridColumns = gridColumns,
+            cellPx = cellPx,
             onWidgetSelected = { info ->
                 showWidgetPicker = false
                 // Allocate widget ID and try to bind
@@ -366,20 +352,17 @@ fun WidgetPage(
                 if (widgetRepository.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)) {
                     // Direct binding succeeded
                     scope.launch {
-                        val minSpanX = calculateSpan(info.minWidth, gridColumns)
-                        val minSpanY = calculateSpan(info.minHeight, gridColumns)
-                        val position = findAvailablePosition(
-                            placedWidgets, minSpanX, minSpanY, gridColumns
-                        )
+                        val minSpanX = WidgetGrid.span(info.minWidth, cellPx, gridColumns)
+                        val minSpanY = WidgetGrid.span(info.minHeight, cellPx, 6)
 
                         widgetRepository.addWidget(
                             PlacedWidget(
                                 appWidgetId = widgetId,
-                                gridX = position.first,
-                                gridY = position.second,
+                                gridX = 0,
+                                gridY = 0,
                                 spanX = minSpanX.coerceIn(1, gridColumns),
                                 spanY = minSpanY.coerceAtLeast(1)
-                            )
+                            ), gridColumns
                         )
                         pendingWidgetId = -1
                         pendingWidgetInfo = null
@@ -427,52 +410,12 @@ fun WidgetPage(
             onDismiss = { widgetToResize = null },
             onResize = { newSpanX, newSpanY ->
                 scope.launch {
-                    widgetRepository.updateWidget(
-                        widget.copy(spanX = newSpanX, spanY = newSpanY)
-                    )
+                    widgetRepository.editWidget(widget.appWidgetId, gridColumns, true, newSpanX, newSpanY)
                 }
-                // Don't close dialog on resize - let user click Done
+                widgetToResize = null
             }
         )
     }
-}
-
-/**
- * Check if two rectangles overlap
- */
-private fun rectanglesOverlap(
-    x1: Int, y1: Int, w1: Int, h1: Int,
-    x2: Int, y2: Int, w2: Int, h2: Int
-): Boolean {
-    return x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2
-}
-
-/**
- * Find an available position for a new widget
- */
-private fun findAvailablePosition(
-    existingWidgets: List<PlacedWidget>,
-    spanX: Int,
-    spanY: Int,
-    gridColumns: Int
-): Pair<Int, Int> {
-    // Try to find a spot that doesn't overlap with existing widgets
-    for (y in 0..100) {
-        for (x in 0..(gridColumns - spanX)) {
-            val wouldCollide = existingWidgets.any { other ->
-                rectanglesOverlap(
-                    x, y, spanX, spanY,
-                    other.gridX, other.gridY, other.spanX, other.spanY
-                )
-            }
-            if (!wouldCollide) {
-                return Pair(x, y)
-            }
-        }
-    }
-    // Fallback: place at the bottom
-    val maxY = existingWidgets.maxOfOrNull { it.gridY + it.spanY } ?: 0
-    return Pair(0, maxY)
 }
 
 /**
@@ -530,14 +473,14 @@ private fun WidgetGridItem(
             .zIndex(if (isDragging) 10f else 0f)
             .then(
                 if (isEditMode) {
-                    Modifier.pointerInput(Unit) {
+                    Modifier.pointerInput(widget, cellWidthPx, cellHeightPx) {
                         detectDragGestures(
                             onDragStart = { isDragging = true },
                             onDragEnd = {
                                 isDragging = false
                                 // Calculate new grid position
-                                val newGridX = ((widget.gridX * cellWidthPx + dragOffsetX) / cellWidthPx).roundToInt()
-                                val newGridY = ((widget.gridY * cellHeightPx + dragOffsetY) / cellHeightPx).roundToInt()
+                                val newGridX = WidgetGrid.snap(widget.gridX, dragOffsetX, cellWidthPx)
+                                val newGridY = WidgetGrid.snap(widget.gridY, dragOffsetY, cellHeightPx)
                                 onMoveWidget(newGridX, newGridY)
                                 dragOffsetX = 0f
                                 dragOffsetY = 0f
@@ -774,10 +717,9 @@ private fun WidgetResizeDialog(
                         value = spanX,
                         onValueChange = {
                             spanX = it
-                            onResize(spanX.toInt(), spanY.toInt())
                         },
                         valueRange = 1f..gridColumns.toFloat(),
-                        steps = gridColumns - 2
+                        steps = (gridColumns - 2).coerceAtLeast(0)
                     )
                 }
 
@@ -801,7 +743,6 @@ private fun WidgetResizeDialog(
                         value = spanY,
                         onValueChange = {
                             spanY = it
-                            onResize(spanX.toInt(), spanY.toInt())
                         },
                         valueRange = 1f..6f,
                         steps = 4
@@ -839,7 +780,7 @@ private fun WidgetResizeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = { onResize(spanX.roundToInt(), spanY.roundToInt()) }) {
                 Text("Done")
             }
         },
@@ -855,6 +796,7 @@ private fun WidgetResizeDialog(
 private fun WidgetPickerSheet(
     widgetRepository: WidgetRepository,
     gridColumns: Int,
+    cellPx: Float,
     onWidgetSelected: (AppWidgetProviderInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -933,6 +875,7 @@ private fun WidgetPickerSheet(
                         WidgetPickerItem(
                             widget = widget,
                             gridColumns = gridColumns,
+                            cellPx = cellPx,
                             onClick = { onWidgetSelected(widget.info) }
                         )
                     }
@@ -966,11 +909,12 @@ private fun WidgetPickerSheet(
 private fun WidgetPickerItem(
     widget: WidgetProviderItem,
     gridColumns: Int,
+    cellPx: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val spanX = calculateSpan(widget.minWidth, gridColumns)
-    val spanY = calculateSpan(widget.minHeight, gridColumns)
+    val spanX = WidgetGrid.span(widget.minWidth, cellPx, gridColumns)
+    val spanY = WidgetGrid.span(widget.minHeight, cellPx, 6)
 
     Surface(
         onClick = onClick,
@@ -1031,13 +975,4 @@ private fun WidgetPickerItem(
             }
         }
     }
-}
-
-/**
- * Calculate grid span from pixel dimensions
- */
-private fun calculateSpan(pixels: Int, maxColumns: Int): Int {
-    // Approximate: assume ~80dp per cell
-    val cellSizePx = 80 * 2.5 // approximate density
-    return ((pixels / cellSizePx).toInt() + 1).coerceIn(1, maxColumns)
 }
